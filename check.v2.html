@@ -1,0 +1,1152 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gerenciador de Sinais e Histórico Diário</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        .card { background-color: white; border-radius: 1rem; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.06); }
+        .header-bg { background: linear-gradient(135deg, #10b981 0%, #059669 100%); }
+        .win-text { color: #059669; font-weight: 600; }
+        .loss-text { color: #ef4444; font-weight: 600; }
+        .doji-text { color: #f97316; font-weight: 600; }
+        .input-style { border-radius: 0.5rem; border: 1px solid #d1d5db; padding: 0.5rem 0.75rem; width: 100%; }
+        
+        /* Estilos para garantir que a tabela seja scrollável horizontalmente */
+        .table-wrapper { overflow-x: auto; }
+        .table-wrapper table { min-width: 1000px; } /* Mantém largura mínima para evitar corte */
+        
+        /* Estilo para garantir altura mínima da lista de histórico */
+        #daily-history-list { min-height: 100px; }
+
+        /* Garantir que as colunas na visualização superior tenham altura similar */
+        .grid-container-top { align-items: stretch; } 
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div id="app" class="max-w-7xl mx-auto">
+        
+        <!-- Header e Resumo da Banca -->
+        <header class="card p-6 mb-8 header-bg text-white">
+            <h1 class="text-2xl md:text-3xl font-bold mb-4">Gerenciador de Sinais e Histórico Diário</h1>
+            
+            <div id="bank-summary" class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                <div>
+                    <p class="text-sm opacity-80">Banca Atual</p>
+                    <p id="current-bank-display" class="text-3xl font-extrabold text-white">R$ 0,00</p>
+                </div>
+                <div>
+                    <p class="text-sm opacity-80">Lucro Líquido (Sessão)</p>
+                    <p id="net-profit-display" class="text-3xl font-extrabold text-white">R$ 0,00</p>
+                </div>
+                 <div class="text-right">
+                    <p class="text-sm opacity-80">Percentual de Lucro (%)</p>
+                    <p id="profit-percentage-display" class="text-3xl font-extrabold text-white">0.00%</p>
+                </div>
+            </div>
+            
+            <p id="status-message" class="mt-4 text-sm font-semibold p-2 rounded-lg bg-white bg-opacity-10">
+                Modo: Aguardando Configuração (DB: <span class="text-red-400 font-bold">DESCONECTADO</span>)
+            </p>
+        </header>
+
+        <!-- NOVO LAYOUT: AQUI ESTÁ A MUDANÇA PRINCIPAL -->
+        <!-- Usando grid-cols-4: 1 (Histórico) + 1 (Config) + 2 (Sinais/Extrato) = Mais espaço para a tabela -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8 grid-container-top">
+            
+            <!-- Coluna 1 (Esquerda): Histórico Diário (Ocupa 1/4 da largura) -->
+            <div class="card p-6 text-left md:col-span-1">
+                <h2 class="text-xl font-semibold mb-4 text-gray-700">Histórico de Performance Diária</h2>
+                <ul id="daily-history-list">
+                    <!-- Registros diários serão injetados aqui -->
+                </ul>
+            </div>
+
+            <!-- Coluna 2 (Meio-Esquerda): Configuração Inicial (Ocupa 1/4 da largura) -->
+            <div class="card p-6 md:col-span-1">
+                <h2 class="text-xl font-semibold mb-4 text-gray-700">Configuração e Parâmetros</h2>
+                <div class="space-y-3">
+                    <!-- Configurações fixas -->
+                    <div>
+                        <label for="initial-bank" class="block text-sm font-medium text-gray-600">Banca Inicial (R$)</label>
+                        <input type="number" id="initial-bank" class="input-style" placeholder="308.00" value="308.00">
+                    </div>
+                    <div>
+                        <label for="payout-rate" class="block text-sm font-medium text-gray-600">Payout (%)</label>
+                        <input type="number" id="payout-rate" class="input-style" placeholder="85" value="85" min="50" max="100">
+                    </div>
+                    
+                    <!-- NOVO: Número de Ciclos -->
+                    <div>
+                        <label for="number-of-cycles" class="block text-sm font-medium text-gray-600">Nº de Ciclos (Mão 1, G1, G2...)</label>
+                        <input type="number" id="number-of-cycles" class="input-style" placeholder="2" value="2" min="1" max="5" onchange="generateCycleInputs()">
+                        <p class="text-xs text-gray-500 mt-1">Ex: 2 = Mão 1 e Gale 1. Max: 5.</p>
+                    </div>
+                    
+                    <hr class="border-gray-200">
+                    
+                    <!-- NOVO: Container para entradas de valores dinâmicos -->
+                    <div id="cycle-inputs-container" class="space-y-4">
+                        <!-- Campos de Mão/Gale serão gerados aqui -->
+                    </div>
+                    
+                </div>
+                
+                <div class="mt-5">
+                    <button onclick="configureAndReset()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg transition duration-150 shadow-md">
+                        Definir Parâmetros e ZERAR Extrato
+                    </button>
+                </div>
+            </div>
+
+
+            <!-- Coluna 3 (Direita): Tabela de Sinais e Extrato da Sessão (Ocupa 2/4 ou 1/2 da largura) -->
+            <div class="card p-6 table-wrapper md:col-span-2">
+                <h2 class="text-xl font-semibold mb-4 text-gray-700">Extrato da Sessão Atual (Ordenado por Hora)</h2>
+                <div class="flex justify-between items-center mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-3 w-full md:w-auto">
+                        <label for="record-date-input" class="text-sm font-medium text-gray-700 whitespace-nowrap">Data do Registro:</label>
+                        <input type="date" id="record-date-input" class="input-style w-40 p-2 text-sm">
+                    </div>
+                    <button onclick="saveDailyRecord()" id="save-day-btn" class="w-full md:w-auto bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded-lg transition duration-150 shadow-md disabled:bg-indigo-400" disabled>
+                        Salvar Resultado do Dia
+                    </button>
+                </div>
+                <table class="w-full text-sm text-left text-gray-500">
+                    <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+                        <tr>
+                            <!-- Reduzindo Padding (px-2 py-2) para maior compactação -->
+                            <th scope="col" class="px-2 py-2">#</th>
+                            <th scope="col" class="px-2 py-2">Hora/Paridade</th>
+                            <th scope="col" class="px-2 py-2">Execução</th>
+                            <th scope="col" class="px-2 py-2">Total Inv.</th>
+                            <th scope="col" class="px-2 py-2">Retorno Bruto</th>
+                            <th scope="col" class="px-2 py-2">Lucro Líquido</th>
+                            <th scope="col" class="px-2 py-2">Banca Acum.</th>
+                            <th scope="col" class="px-2 py-2">Ação</th>
+                        </tr>
+                    </thead>
+                    <tbody id="signals-body">
+                        <!-- Sinais serão injetados aqui -->
+                    </tbody>
+                </table>
+                <p id="no-signals" class="text-center text-gray-500 py-4">Nenhum sinal registrado ainda. Processe uma lista.</p>
+            </div>
+            
+        </div>
+        
+        <!-- Input da Lista de Sinais (Largura Total) -->
+        <div class="card p-6">
+            <h2 class="text-xl font-semibold mb-4 text-gray-700">Registrar Lista de Sinais (Ordem Cronológica)</h2>
+            <p class="text-sm text-gray-600 mb-3 font-semibold">
+                Cole o texto aqui. Use ✅ para Mão 1 (M0), ✅¹ para Gale 1 (G1), ✅² para G2, etc., e ✖ para Loss Total.
+            </p>
+            
+            <textarea id="signal-list-input" rows="8" class="input-style mb-4" placeholder="Cole o texto inteiro aqui... Ex: 10:00 - EURUSD - CALL ✅¹"></textarea>
+
+            <button onclick="processSignalList()" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg transition duration-150 shadow-lg">
+                Processar Lista de Sinais
+            </button>
+            <div id="processing-feedback" class="mt-4 text-center font-semibold text-sm h-6"></div>
+        </div>
+
+    </div>
+
+    <!-- MODAL DE CONFIRMAÇÃO PERSONALIZADO -->
+    <div id="custom-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center z-50">
+        <div class="bg-white p-6 rounded-xl shadow-2xl w-80 max-w-xs">
+            <p id="modal-message" class="mb-5 text-gray-800 font-medium text-center"></p>
+            <div class="flex justify-end space-x-3">
+                <button id="modal-cancel-btn" class="px-4 py-2 text-sm font-semibold text-gray-700 bg-gray-200 rounded-lg hover:bg-gray-300 transition duration-150">Cancelar</button>
+                <button id="modal-confirm-btn" class="px-4 py-2 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 transition duration-150">Confirmar</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Firebase Imports e Script Principal -->
+    <script type="module">
+        // Adicionando 'doc' e 'deleteDoc' para exclusão de registros
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, setLogLevel, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // --- VARIÁVEIS GLOBAIS ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        const DAILY_RECORDS_KEY = 'daily_records_v1'; 
+        const APP_SETTINGS_KEY = 'app_settings_v2'; // Alterado para v2 devido à mudança de estrutura
+        
+        let db;
+        let auth;
+        let userId;
+        let isFirebaseReady = false; 
+        let isLocalStorageMode = false; 
+
+        // Variáveis de Estado do Aplicativo
+        let initialBank = 0;
+        let currentBank = 0;
+        let isRecoveryMode = false;
+        let signals = [];
+        let dailyRecords = [];
+        // Estrutura do config atualizada: agora armazena arrays de passos de investimento
+        let config = {
+            numCycles: 2, // Default
+            payoutRate: 0.85, // Default
+            standardSteps: [10.00, 20.00], // M0, G1 (Exemplo)
+            recSteps: [42.00, 84.00], // M0_REC, G1_REC (Exemplo)
+        }; 
+
+        // --- FUNÇÕES DE UTILITY ---
+
+        // Nova Função para substituir window.confirm (NECESSÁRIO para iframes)
+        function showConfirmModal(message, onConfirm) {
+            const modal = document.getElementById('custom-modal');
+            document.getElementById('modal-message').textContent = message;
+
+            const confirmBtn = document.getElementById('modal-confirm-btn');
+            const cancelBtn = document.getElementById('modal-cancel-btn');
+
+            // Função de limpeza para evitar múltiplos listeners
+            const cleanup = () => {
+                confirmBtn.removeEventListener('click', handleConfirm);
+                cancelBtn.removeEventListener('click', handleCancel);
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            };
+
+            const handleConfirm = () => {
+                cleanup();
+                onConfirm(true);
+            };
+
+            const handleCancel = () => {
+                cleanup();
+                onConfirm(false);
+            };
+
+            // Certifica que não há listeners antigos antes de adicionar novos
+            confirmBtn.removeEventListener('click', handleConfirm);
+            cancelBtn.removeEventListener('click', handleCancel);
+
+            confirmBtn.addEventListener('click', handleConfirm);
+            cancelBtn.addEventListener('click', handleCancel);
+
+            modal.classList.add('flex');
+            modal.classList.remove('hidden');
+        }
+
+
+        // Retorna a data de hoje no formato YYYY-MM-DD
+        function getTodayDateString() {
+            const today = new Date();
+            const year = today.getFullYear();
+            const month = String(today.getMonth() + 1).padStart(2, '0');
+            const day = String(today.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        // Inicializa o Firebase e a Autenticação
+        async function initializeFirebase() {
+            const statusEl = document.getElementById('status-message');
+            
+            if (Object.keys(firebaseConfig).length === 0) {
+                // Modo Local/Offline: Configuração Firebase ausente
+                console.warn("AVISO: Configuração Firebase ausente. Ativando modo LocalStorage.");
+                isLocalStorageMode = true;
+                // Atualiza o status para LOCAL/OFFLINE
+                let currentHtml = statusEl.innerHTML;
+                statusEl.innerHTML = currentHtml.replace('DESCONECTADO', '<span class="text-yellow-300 font-bold">LOCAL/OFFLINE</span>');
+                return false;
+            }
+
+            try {
+                setLogLevel('Debug');
+                
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                userId = auth.currentUser?.uid || crypto.randomUUID();
+                isFirebaseReady = true;
+                
+                console.log("Firebase initialized. User ID:", userId);
+                // Atualiza o status para CONECTADO (Firestore)
+                let currentHtml = statusEl.innerHTML;
+                statusEl.innerHTML = currentHtml.replace('DESCONECTADO', '<span class="text-white font-bold">CONECTADO (Firestore)</span>');
+                
+                return true;
+                
+            } catch (error) {
+                console.error("Erro ao inicializar Firebase ou Autenticação:", error);
+                let currentHtml = statusEl.innerHTML;
+                statusEl.innerHTML = currentHtml.replace('DESCONECTADO', '<span class="text-red-400 font-bold">ERRO: AUTENTICAÇÃO</span>');
+                isFirebaseReady = false;
+                return false;
+            }
+        }
+        
+        // Exibe uma mensagem temporária na área de feedback
+        function displayTemporaryMessage(message) {
+            const feedback = document.getElementById('processing-feedback');
+            feedback.textContent = message;
+            setTimeout(() => {
+                if (feedback.textContent === message) {
+                    feedback.textContent = '';
+                }
+            }, 5000);
+        }
+
+        // Formata um número para moeda BRL
+        function formatCurrency(value) {
+            const num = parseFloat(value);
+            return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        }
+
+        // --- FUNÇÕES DE PERSISTÊNCIA DE CONFIGURAÇÕES (LOCALSTORAGE) ---
+        
+        // NOVO: Gera os campos de input dinâmicos para Mão/Gale
+        function generateCycleInputs() {
+            const container = document.getElementById('cycle-inputs-container');
+            const numCyclesInput = document.getElementById('number-of-cycles');
+            
+            let numCycles = parseInt(numCyclesInput.value);
+            if (isNaN(numCycles) || numCycles < 1 || numCycles > 5) {
+                numCycles = 2; // Default seguro
+                numCyclesInput.value = 2;
+            }
+            config.numCycles = numCycles;
+            container.innerHTML = '';
+            
+            // Títulos
+            const titleHtml = `
+                <div class="grid grid-cols-2 gap-3 mb-2">
+                    <span class="block text-sm font-semibold text-gray-700 text-center">Modo Padrão (Mão 1, G1...)</span>
+                    <span class="block text-sm font-semibold text-gray-700 text-center">Modo Recuperação (Rec Mão 1, Rec G1...)</span>
+                </div>
+            `;
+            container.innerHTML += titleHtml;
+
+            for (let i = 0; i < numCycles; i++) {
+                const label = (i === 0) ? 'Mão 1 (M0)' : `Gale ${i}`;
+                
+                // Pega os valores salvos se existirem, senão usa um padrão
+                const standardVal = config.standardSteps[i] ? config.standardSteps[i].toFixed(2) : (10 * Math.pow(2, i)).toFixed(2);
+                const recVal = config.recSteps[i] ? config.recSteps[i].toFixed(2) : (42 * Math.pow(2, i)).toFixed(2);
+
+                const stepDiv = document.createElement('div');
+                stepDiv.className = 'flex items-center space-x-3';
+                stepDiv.innerHTML = `
+                    <label class="w-1/4 text-sm font-medium text-gray-600 whitespace-nowrap">${label}:</label>
+                    <div class="grid grid-cols-2 gap-3 w-3/4">
+                        <input type="number" id="standard-step-${i}" class="input-style text-sm" placeholder="Ex: ${standardVal}" value="${standardVal}" step="0.01" min="1.00">
+                        <input type="number" id="rec-step-${i}" class="input-style text-sm" placeholder="Ex: ${recVal}" value="${recVal}" step="0.01" min="1.00">
+                    </div>
+                `;
+                container.appendChild(stepDiv);
+            }
+            
+            // Re-salva os defaults para que configureAndReset funcione com os valores corretos
+            saveSettings(); 
+        }
+
+
+        // Salva as configurações atuais no LocalStorage (Agora inclui arrays de passos)
+        function saveSettings() {
+             const settings = {
+                initialBank: document.getElementById('initial-bank').value,
+                payoutRate: document.getElementById('payout-rate').value,
+                numCycles: document.getElementById('number-of-cycles').value,
+                
+                // Captura os valores dinâmicos
+                standardSteps: [],
+                recSteps: []
+            };
+            
+            const numCycles = parseInt(settings.numCycles);
+            for(let i = 0; i < numCycles; i++) {
+                const standardInput = document.getElementById(`standard-step-${i}`);
+                const recInput = document.getElementById(`rec-step-${i}`);
+                
+                if (standardInput) settings.standardSteps.push(parseFloat(standardInput.value) || 0);
+                if (recInput) settings.recSteps.push(parseFloat(recInput.value) || 0);
+            }
+
+            localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(settings));
+        }
+
+        // Carrega as configurações do LocalStorage e preenche os inputs
+        function loadSettings() {
+            try {
+                const storedSettings = localStorage.getItem(APP_SETTINGS_KEY);
+                if (storedSettings) {
+                    const settings = JSON.parse(storedSettings);
+                    
+                    // Preenche os campos fixos
+                    document.getElementById('payout-rate').value = settings.payoutRate || 85;
+                    document.getElementById('initial-bank').value = settings.initialBank || 308.00;
+                    document.getElementById('number-of-cycles').value = settings.numCycles || 2;
+                    
+                    // Carrega a Banca Inicial para o estado interno
+                    initialBank = parseFloat(settings.initialBank) || 0;
+                    currentBank = initialBank;
+                    
+                    // Armazena os passos carregados no objeto config (necessário para generateCycleInputs usar)
+                    config.standardSteps = settings.standardSteps || config.standardSteps;
+                    config.recSteps = settings.recSteps || config.recSteps;
+                    config.numCycles = parseInt(settings.numCycles) || 2;
+
+
+                } else {
+                    // Define a banca inicial se não houver configurações salvas
+                    initialBank = parseFloat(document.getElementById('initial-bank').value) || 0;
+                    currentBank = initialBank;
+                }
+            } catch (error) {
+                console.error("Erro ao carregar configurações do LocalStorage:", error);
+                initialBank = parseFloat(document.getElementById('initial-bank').value) || 0;
+                currentBank = initialBank;
+            }
+            
+            // Garante que os inputs dinâmicos sejam gerados após carregar o número de ciclos
+            generateCycleInputs();
+        }
+
+        // --- FUNÇÕES DE CARREGAMENTO E SALVAMENTO/EXCLUSÃO DE DADOS (FIRESTORE/LOCAL) ---
+
+        // Remove um registro diário do histórico (MODIFICADA para usar modal)
+        function removeDailyRecord(id) {
+            // O ID no LocalStorage é um número, no Firestore é uma string
+            const idToRemove = id; 
+            
+            showConfirmModal(`Tem certeza que deseja remover o registro (ID: ${idToRemove})? Esta ação é irreversível.`, async (confirmed) => {
+                if (!confirmed) return;
+                
+                const record = dailyRecords.find(r => r.id == idToRemove); // Comparação solta para cobrir string/number
+                if (!record) {
+                    console.error("Registro não encontrado para remoção:", idToRemove);
+                    displayTemporaryMessage('❌ Erro: Registro não encontrado.');
+                    return;
+                }
+
+                if (isFirebaseReady) {
+                    // MODO FIREBASE
+                    try {
+                        const docRef = doc(db, `/artifacts/${appId}/users/${userId}/daily_records`, idToRemove);
+                        await deleteDoc(docRef);
+                        displayTemporaryMessage('✅ Registro Diário removido do Firestore!');
+                    } catch (error) {
+                        console.error("Erro ao remover registro diário no Firestore:", error);
+                        displayTemporaryMessage('❌ Erro ao remover registro diário no Firestore. Veja o console.');
+                    }
+                } else if (isLocalStorageMode) {
+                    // MODO LOCAL STORAGE
+                    try {
+                        let currentRecords = JSON.parse(localStorage.getItem(DAILY_RECORDS_KEY) || '[]');
+                        
+                        // Encontra o índice usando o ID
+                        const indexToRemove = currentRecords.findIndex(r => r.id == idToRemove); 
+
+                        if (indexToRemove !== -1) {
+                            currentRecords.splice(indexToRemove, 1);
+                            localStorage.setItem(DAILY_RECORDS_KEY, JSON.stringify(currentRecords));
+                            loadDailyRecords(); // Recarrega o histórico para atualizar a lista
+                            displayTemporaryMessage('✅ Registro Diário removido do Local Storage!');
+                        } else {
+                            throw new Error("Registro não encontrado no LocalStorage.");
+                        }
+                    } catch (error) {
+                        console.error("Erro ao remover registro diário no Local Storage:", error);
+                        displayTemporaryMessage('❌ Erro ao remover registro diário no Local Storage.');
+                    }
+                }
+            });
+        }
+
+
+        // Carrega os registros diários (agora suporta LocalStorage)
+        function loadDailyRecords() {
+            // 1. MODO FIREBASE (prioritário)
+            if (isFirebaseReady && db && userId) {
+                try {
+                    const recordsCollectionRef = collection(db, `/artifacts/${appId}/users/${userId}/daily_records`);
+                    const q = query(recordsCollectionRef); 
+
+                    // Listener em tempo real (onSnapshot)
+                    onSnapshot(q, (snapshot) => {
+                        dailyRecords = [];
+                        snapshot.forEach((doc) => {
+                            const data = doc.data();
+                            
+                            const timestamp = data.timestamp && typeof data.timestamp.toDate === 'function' 
+                                                ? data.timestamp.toDate() 
+                                                : (data.timestamp || new Date()); 
+                            
+                            dailyRecords.push({
+                                id: doc.id,
+                                ...data,
+                                timestamp: timestamp,
+                                signals: JSON.parse(data.signalsJson || '[]') 
+                            });
+                        });
+                        
+                        // Ordena em memória pela data (timestamp)
+                        dailyRecords.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+                        renderDailyHistory();
+                    }, (error) => {
+                        console.error("Erro ao receber dados em tempo real (onSnapshot):", error);
+                        displayTemporaryMessage('❌ Erro ao carregar histórico diário via Firestore.');
+                    });
+
+                } catch (error) {
+                    console.error("Erro ao configurar onSnapshot:", error);
+                }
+            } 
+            
+            // 2. MODO LOCAL STORAGE (fallback)
+            else if (isLocalStorageMode) {
+                try {
+                    const storedData = localStorage.getItem(DAILY_RECORDS_KEY);
+                    if (storedData) {
+                        // Converte string ISO de volta para objeto Date
+                        dailyRecords = JSON.parse(storedData).map(record => ({
+                            ...record,
+                            timestamp: new Date(record.timestamp) 
+                        }));
+                    } else {
+                        dailyRecords = [];
+                    }
+                    
+                    // Ordena localmente
+                    dailyRecords.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+
+                    renderDailyHistory();
+                    
+                } catch (error) {
+                    console.error("Erro ao carregar dados do LocalStorage:", error);
+                    dailyRecords = [];
+                    displayTemporaryMessage('❌ Erro ao carregar histórico do LocalStorage. Dados limpos.');
+                }
+            }
+        }
+
+        // Salva o resultado da sessão atual (suporta LocalStorage)
+        async function saveDailyRecord() {
+            const dateKey = document.getElementById('record-date-input').value; 
+            
+            if (!dateKey) {
+                displayTemporaryMessage('⚠️ Selecione a data para o registro!');
+                return;
+            }
+
+            if (!isFirebaseReady && !isLocalStorageMode) {
+                displayTemporaryMessage('⚠️ O aplicativo não está pronto (DB ou LocalStorage) para salvar.');
+                return;
+            }
+            if (signals.length === 0) {
+                displayTemporaryMessage('⚠️ Processe sinais antes de salvar o dia!');
+                return;
+            }
+            
+            const netProfit = currentBank - initialBank;
+            let percentage = 0;
+            if (initialBank > 0) {
+                percentage = (netProfit / initialBank) * 100;
+            }
+            
+            // Dados base
+            const recordData = {
+                date: dateKey, 
+                bankTotal: currentBank,
+                netProfit: netProfit,
+                profitPercentage: percentage,
+                initialBank: initialBank,
+                signalsJson: JSON.stringify(signals),
+                // Salva a configuração de passos dinâmicos para registro histórico
+                configSteps: {
+                    numCycles: config.numCycles,
+                    standardSteps: config.standardSteps,
+                    recSteps: config.recSteps,
+                    payoutRate: config.payoutRate,
+                }
+            };
+
+            if (isFirebaseReady) {
+                // MODO FIREBASE: Usa Date object para o timestamp de ordenação
+                recordData.timestamp = new Date(); 
+                try {
+                    const recordsCollectionRef = collection(db, `/artifacts/${appId}/users/${userId}/daily_records`);
+                    await addDoc(recordsCollectionRef, recordData);
+                    
+                    displayTemporaryMessage('✅ Registro Diário salvo (Firestore) e sessão atual reiniciada!');
+                } catch (error) {
+                    console.error("Erro ao salvar registro diário no Firestore:", error);
+                    displayTemporaryMessage('❌ Erro ao salvar registro diário no Firestore. Veja o console.');
+                    return; 
+                }
+            } else if (isLocalStorageMode) {
+                // MODO LOCAL STORAGE: Usa ISO string para persistir o Date (timestamp)
+                recordData.timestamp = new Date().toISOString(); 
+                try {
+                    const currentRecords = JSON.parse(localStorage.getItem(DAILY_RECORDS_KEY) || '[]');
+                    
+                    // Adiciona o novo registro
+                    currentRecords.push({ id: Date.now(), ...recordData }); 
+                    
+                    // Salva de volta
+                    localStorage.setItem(DAILY_RECORDS_KEY, JSON.stringify(currentRecords));
+                    
+                    // Recarrega o histórico para atualizar a lista
+                    loadDailyRecords(); 
+                    
+                    displayTemporaryMessage('✅ Registro Diário salvo (Local Storage) e sessão atual reiniciada!');
+                    
+                } catch (error) {
+                    console.error("Erro ao salvar registro diário no Local Storage:", error);
+                    displayTemporaryMessage('❌ Erro ao salvar registro diário no Local Storage.');
+                    return; 
+                }
+            }
+
+            // Lógica de Reinicialização da Sessão (Executada APENAS após sucesso)
+            const newInitialBank = currentBank; 
+            
+            currentBank = newInitialBank;
+            initialBank = newInitialBank; 
+
+            isRecoveryMode = false;
+            signals = [];
+            
+            // Salva a nova banca inicial atualizada nos settings
+            document.getElementById('initial-bank').value = newInitialBank.toFixed(2);
+            saveSettings(); 
+
+            updateSummary();
+            renderTable(); 
+            document.getElementById('save-day-btn').disabled = true;
+        }
+
+        // Carrega os sinais e a banca inicial de um registro para a sessão atual (simulando edição - NOVO)
+        function loadRecordToSession(id) {
+            const record = dailyRecords.find(r => r.id == id);
+            
+            if (!record) {
+                displayTemporaryMessage('❌ Erro: Registro de histórico não encontrado.');
+                return;
+            }
+
+            // 1. Carrega a lista de sinais para o textarea
+            const signalListInput = document.getElementById('signal-list-input');
+            
+            const signalsToLoad = JSON.parse(record.signalsJson || '[]').map(s => s.originalLine).join('\n');
+            
+            signalListInput.value = signalsToLoad;
+
+            // 2. Define a Banca Inicial da sessão como a Banca Inicial do registro carregado
+            document.getElementById('initial-bank').value = record.initialBank.toFixed(2);
+            document.getElementById('record-date-input').value = record.date; 
+
+            // 3. Carrega e preenche as configurações dinâmicas
+            const configSteps = record.configSteps || {};
+            document.getElementById('number-of-cycles').value = configSteps.numCycles || 2;
+            document.getElementById('payout-rate').value = (configSteps.payoutRate * 100) || 85; 
+            
+            // Força a atualização dos inputs dinâmicos com os valores carregados
+            config.standardSteps = configSteps.standardSteps || config.standardSteps;
+            config.recSteps = configSteps.recSteps || config.recSteps;
+            generateCycleInputs();
+
+            // 4. Reconfigura (o reprocessamento real acontece no click do usuário em 'Processar')
+            configureAndReset(); 
+            
+            // Constrói a data localmente para exibir corretamente
+            const dateParts = record.date.split('-'); 
+            const localDate = new Date(parseInt(dateParts[0]), parseInt(dateParts[1]) - 1, parseInt(dateParts[2])); 
+
+            displayTemporaryMessage(`✅ Sinais de ${localDate.toLocaleDateString('pt-BR')} carregados. Edite no campo acima e clique em 'Processar'.`);
+        }
+
+
+        // --- FUNÇÕES DE RENDERIZAÇÃO E CÁLCULO ---
+
+        // Configura os parâmetros iniciais e reseta a sessão (AGORA DINÂMICA)
+        function configureAndReset() {
+            const initialBankInput = document.getElementById('initial-bank').value;
+            const payoutRateInput = document.getElementById('payout-rate').value;
+            const numCyclesInput = document.getElementById('number-of-cycles').value;
+            
+            // Validação
+            if (isNaN(parseFloat(initialBankInput)) || parseFloat(initialBankInput) <= 0) {
+                displayTemporaryMessage('⚠️ Erro de Configuração! Verifique a Banca Inicial.');
+                return;
+            }
+
+            // 1. Atualiza a banca
+            initialBank = parseFloat(initialBankInput);
+            currentBank = initialBank;
+            
+            // 2. Atualiza configurações fixas
+            config.payoutRate = parseFloat(payoutRateInput) / 100;
+            config.numCycles = parseInt(numCyclesInput);
+            
+            // 3. Atualiza os passos (steps)
+            config.standardSteps = [];
+            config.recSteps = [];
+
+            for (let i = 0; i < config.numCycles; i++) {
+                const standardVal = parseFloat(document.getElementById(`standard-step-${i}`).value);
+                const recVal = parseFloat(document.getElementById(`rec-step-${i}`).value);
+
+                if (isNaN(standardVal) || isNaN(recVal) || standardVal <= 0 || recVal <= 0) {
+                    displayTemporaryMessage('⚠️ Erro: Todos os valores de Mão/Gale devem ser números positivos.');
+                    return;
+                }
+                
+                config.standardSteps.push(standardVal);
+                config.recSteps.push(recVal);
+            }
+
+            isRecoveryMode = false;
+            signals = []; 
+            document.getElementById('save-day-btn').disabled = true;
+
+            saveSettings(); // Salva as novas configurações (incluindo os passos dinâmicos)
+            renderTable();
+            updateSummary();
+            displayTemporaryMessage('✅ Configurações salvas e banca reiniciada!');
+        }
+
+        // Atualiza os displays de resumo da banca
+        function updateSummary() {
+            const netProfit = currentBank - initialBank;
+            const isPositive = netProfit >= 0;
+
+            document.getElementById('current-bank-display').textContent = formatCurrency(currentBank);
+            
+            const netProfitDisplay = document.getElementById('net-profit-display');
+            netProfitDisplay.textContent = formatCurrency(netProfit);
+            netProfitDisplay.classList.remove('win-text', 'loss-text', 'text-white');
+            netProfitDisplay.classList.add(isPositive ? 'text-white' : 'loss-text', 'font-extrabold'); 
+
+            // Cálculo da Porcentagem de Lucro
+            const profitPercentageDisplay = document.getElementById('profit-percentage-display');
+            let percentage = 0;
+            if (initialBank > 0) {
+                percentage = (netProfit / initialBank) * 100;
+            }
+            const percentageText = `${percentage >= 0 ? '+' : ''}${percentage.toFixed(2)}%`;
+
+            profitPercentageDisplay.textContent = percentageText;
+            
+            profitPercentageDisplay.classList.remove('win-text', 'loss-text', 'text-white');
+            if (netProfit > 0) {
+                 profitPercentageDisplay.classList.add('text-white');
+            } else if (netProfit < 0) {
+                 profitPercentageDisplay.classList.add('loss-text');
+            } else {
+                 profitPercentageDisplay.classList.add('text-white');
+            }
+
+            const statusMessage = document.getElementById('status-message');
+            
+            // Extrai o status do DB para não perdê-lo
+            let dbStatusMatch = statusMessage.innerHTML.match(/DB: <span[^>]*>(.*?)<\/span>/);
+            let dbStatus = dbStatusMatch ? dbStatusMatch[1] : 'DESCONECTADO';
+            
+            const m0Value = (isRecoveryMode ? config.recSteps[0] : config.standardSteps[0]) || 0;
+            const maxCycles = config.numCycles || 0;
+
+            let modeHtml;
+            if (initialBank === 0) {
+                 modeHtml = `Modo: <span class="text-red-400 font-bold">INICIALIZE</span> a Banca e os Parâmetros.`;
+            } else if (isRecoveryMode) {
+                modeHtml = `Modo: <span class="text-yellow-300 font-bold">RECUPERAÇÃO</span> (Mão R\$${m0Value.toFixed(2)} / Ciclos: ${maxCycles}) (P: ${Math.round(config.payoutRate * 100)}%)`;
+                statusMessage.classList.add('bg-yellow-800', 'bg-opacity-50');
+            } else {
+                modeHtml = `Modo: <span class="text-green-300 font-bold">Padrão</span> (Mão R\$${m0Value.toFixed(2)} / Ciclos: ${maxCycles}) (P: ${Math.round(config.payoutRate * 100)}%)`;
+                statusMessage.classList.remove('bg-yellow-800', 'bg-opacity-50');
+            }
+            
+            // Recompondo o status do DB com base nas flags de inicialização
+            let dbStatusHtml = dbStatus;
+            if (isFirebaseReady) {
+                dbStatusHtml = `<span class="text-white font-bold">CONECTADO (Firestore)</span>`;
+            } else if (isLocalStorageMode) {
+                dbStatusHtml = `<span class="text-yellow-300 font-bold">LOCAL/OFFLINE (LocalStorage)</span>`;
+            } else {
+                dbStatusHtml = `<span class="text-red-400 font-bold">DESCONECTADO</span>`;
+            }
+
+            statusMessage.innerHTML = `${modeHtml} (DB: ${dbStatusHtml})`;
+        }
+        
+        // Lógica central de cálculo de um sinal (AGORA DINÂMICA)
+        function calculateSignalData(rawResult, previousRecoveryMode, currentConfig) {
+            let totalInvested = 0;
+            let netProfit = 0;
+            let executionLabel = '';
+            let newRecoveryMode = previousRecoveryMode;
+            
+            const steps = previousRecoveryMode ? currentConfig.recSteps : currentConfig.standardSteps;
+            const numSteps = currentConfig.numCycles;
+            const payout = currentConfig.payoutRate;
+
+            // Determina qual passo ganhou (0=M0, 1=G1, 2=G2, ...)
+            const winStepMatch = rawResult.match(/^WIN_STEP_(\d+)$/);
+            
+            if (winStepMatch) {
+                const winStepIndex = parseInt(winStepMatch[1]); // 0, 1, 2, ...
+                
+                if (winStepIndex >= numSteps) {
+                    // Erro: vitória em um passo que não existe
+                    return { totalInvested: 0, grossReturn: 0, netProfit: 0, newRecoveryMode: previousRecoveryMode, executionLabel: 'ERRO: Passo de vitória fora dos ciclos.' };
+                }
+
+                // 1. Calcula o Investimento Total até o passo de vitória
+                for (let i = 0; i <= winStepIndex; i++) {
+                    totalInvested += steps[i];
+                }
+                
+                // 2. Valor da entrada que deu WIN
+                const winningEntry = steps[winStepIndex];
+                
+                // 3. Lucro Bruto da Entrada Vencedora
+                const grossProfitFromWin = winningEntry * payout;
+
+                // 4. Perdas de Passos Anteriores (soma de M0 até o passo anterior)
+                let previousLosses = 0;
+                for (let i = 0; i < winStepIndex; i++) {
+                    previousLosses += steps[i];
+                }
+
+                // 5. Lucro Líquido = Lucro Bruto da Entrada Vencedora - Perdas Anteriores
+                netProfit = grossProfitFromWin - previousLosses;
+                
+                // 6. Labels
+                const cycleType = previousRecoveryMode ? 'REC' : 'Padrão';
+                const stepLabel = (winStepIndex === 0) ? 'Mão 1' : `Gale ${winStepIndex}`;
+                executionLabel = `✅ (${cycleType} ${stepLabel})`;
+                newRecoveryMode = false;
+                
+            } else if (rawResult === 'LOSS_TOTAL' || rawResult === 'DOJI') {
+                
+                // Soma de todos os passos
+                totalInvested = steps.reduce((sum, current) => sum + current, 0);
+                netProfit = -totalInvested;
+                
+                const type = rawResult === 'DOJI' ? 'DOJI' : 'Loss';
+                const cycleType = previousRecoveryMode ? 'REC' : 'Padrão';
+                executionLabel = `✖ (${cycleType} ${type} Total - ${numSteps} Ciclos)`;
+                
+                newRecoveryMode = true; 
+            } else {
+                executionLabel = `ERRO: Resultado não mapeado (${rawResult}).`;
+            }
+            
+            const grossReturn = totalInvested + netProfit;
+
+            return { totalInvested, grossReturn, netProfit, newRecoveryMode, executionLabel };
+        }
+
+        // Processa a lista de sinais do textarea
+        function processSignalList() {
+            if (initialBank === 0) {
+                displayTemporaryMessage('⚠️ Defina a Banca Inicial e os Parâmetros!');
+                return;
+            }
+
+            const input = document.getElementById('signal-list-input').value.trim();
+            if (!input) {
+                displayTemporaryMessage('⚠️ Lista de sinais vazia.');
+                return;
+            }
+            
+            const rawLines = input.split(/[\r\n]+/).map(s => s.trim()).filter(s => s.length > 0);
+            let parsedSignals = [];
+            let uniqueCheck = {}; 
+            let duplicateCount = 0; 
+            
+            // Regex atualizada para capturar o indicador de Gale (ou a ausência dele para M0)
+            // Ex: 10:00 - EURUSD - CALL ✅²
+            // Captura: Hora, Paridade, Ação (ignorado), Símbolo, Indicador de Gale (opcional)
+            const regex = /^(\d{2}:\d{2})\s*[-]?\s*([A-Z0-9-]+)\s*[-]?\s*(PUT|CALL)\s*(✅|✖|⛔)\s*(?:[¹²³⁴]|\d)?\s*$/i;
+
+            rawLines.forEach((line) => {
+                const match = line.match(regex);
+
+                if (match) {
+                    const time = match[1];
+                    const rawPair = match[2];
+                    const symbol = match[4]; 
+                    
+                    // Extrai o Gale (1, 2, 3...) do texto original para mapear o passo.
+                    const galeMatch = line.match(/(?:✅\s*)([¹²³⁴]|)/i); // Captura o expoente (¹, ², ³...) ou vazio
+                    let galeIndicator = '';
+                    if(galeMatch && galeMatch[1]) {
+                        // Mapeia expoentes unicode para números (0, 1, 2...)
+                        const exponentMap = {'': 0, '¹': 1, '²': 2, '³': 3, '⁴': 4};
+                        galeIndicator = exponentMap[galeMatch[1]] !== undefined ? exponentMap[galeMatch[1]] : 'ERRO';
+                    } else if (symbol === '✅' && !galeMatch) {
+                        galeIndicator = 0; // M0 (Mão 1)
+                    } else if (symbol === '✅' && galeMatch && galeMatch[1] === '') {
+                        galeIndicator = 0; // M0 (Mão 1)
+                    }
+                    
+                    const uniqueKey = `${time}|${rawPair}`;
+                    
+                    if (uniqueCheck[uniqueKey]) {
+                        duplicateCount++;
+                        return; 
+                    }
+                    uniqueCheck[uniqueKey] = true; 
+
+                    let rawResult;
+                    if (symbol === '✅') {
+                        // Se for uma vitória (✅), o rawResult é WIN_STEP_[Index]
+                        if (typeof galeIndicator === 'number' && galeIndicator < config.numCycles) {
+                            rawResult = `WIN_STEP_${galeIndicator}`;
+                        } else {
+                            rawResult = 'ERRO_GALE';
+                        }
+                    } else if (symbol === '✖' || symbol === '⛔') {
+                        rawResult = 'LOSS_TOTAL';
+                    } else {
+                        rawResult = 'ERRO_SIMBOLO';
+                    }
+                    
+                    if (!rawResult.startsWith('ERRO')) {
+                        parsedSignals.push({ time, pair: rawPair, rawResult, originalLine: line });
+                    }
+                }
+            });
+            
+            if (parsedSignals.length === 0) {
+                signals = [];
+                renderTable();
+                updateSummary();
+                displayTemporaryMessage(duplicateCount > 0 ? `⚠️ Nenhuma sinal único após remover ${duplicateCount} duplicata(s).` : '⚠️ Nenhum sinal válido encontrado.');
+                document.getElementById('save-day-btn').disabled = (signals.length === 0 || (!isFirebaseReady && !isLocalStorageMode));
+                return;
+            }
+
+            parsedSignals.sort((a, b) => a.time.localeCompare(b.time));
+            
+            let tempBank = initialBank;
+            let tempIsRecoveryMode = false;
+            signals = []; 
+
+            parsedSignals.forEach((signalData, index) => {
+                const data = calculateSignalData(signalData.rawResult, tempIsRecoveryMode, config);
+
+                tempBank += data.netProfit;
+                tempIsRecoveryMode = data.newRecoveryMode;
+
+                signals.push({
+                    id: index + 1,
+                    time: signalData.time,
+                    pair: signalData.pair,
+                    execution: data.executionLabel,
+                    totalInvested: data.totalInvested,
+                    grossReturn: data.grossReturn,
+                    netProfit: data.netProfit,
+                    currentBank: tempBank,
+                    rawResult: signalData.rawResult, 
+                    originalLine: signalData.originalLine, 
+                });
+            });
+            
+            currentBank = tempBank;
+            isRecoveryMode = tempIsRecoveryMode;
+            
+            renderTable();
+            updateSummary();
+            // Habilita se houver sinais E um modo de armazenamento estiver ativo
+            document.getElementById('save-day-btn').disabled = (signals.length === 0 || (!isFirebaseReady && !isLocalStorageMode)); 
+
+            const uniqueMessage = `✅ Processado ${parsedSignals.length} sinal(is) único(s).`;
+            const duplicateMessage = duplicateCount > 0 ? ` (Removido ${duplicateCount} duplicata(s))` : '';
+            displayTemporaryMessage(uniqueMessage + duplicateMessage);
+        }
+
+        // Remove um sinal e recalcula toda a sequência
+        function removeSignal(idToRemove) {
+            const filteredSignals = signals.filter(signal => signal.id !== idToRemove);
+            
+            let tempBank = initialBank;
+            let tempIsRecoveryMode = false; 
+            signals = []; 
+
+            filteredSignals.forEach((signal, index) => {
+                const data = calculateSignalData(signal.rawResult, tempIsRecoveryMode, config);
+
+                tempBank += data.netProfit;
+                tempIsRecoveryMode = data.newRecoveryMode;
+                
+                signals.push({
+                    id: index + 1,
+                    time: signal.time,
+                    pair: signal.pair,
+                    execution: data.executionLabel,
+                    totalInvested: data.totalInvested,
+                    grossReturn: data.grossReturn,
+                    netProfit: data.netProfit,
+                    currentBank: tempBank,
+                    rawResult: signal.rawResult,
+                    originalLine: signal.originalLine, 
+                });
+            });
+            
+            currentBank = tempBank;
+            isRecoveryMode = tempIsRecoveryMode;
+            
+            renderTable();
+            updateSummary();
+            // Só habilita se houver sinais E um modo de armazenamento estiver ativo
+            document.getElementById('save-day-btn').disabled = (signals.length === 0 || (!isFirebaseReady && !isLocalStorageMode)); 
+            displayTemporaryMessage(`Sinal ${idToRemove} removido. Extrato recalculado.`);
+        }
+
+
+        // Renderiza a tabela de sinais da sessão atual (Alterado para px-2 py-2)
+        function renderTable() {
+            const tbody = document.getElementById('signals-body');
+            tbody.innerHTML = ''; 
+            document.getElementById('no-signals').classList.toggle('hidden', signals.length > 0);
+
+            signals.forEach(signal => {
+                const tr = document.createElement('tr');
+                tr.classList.add('bg-white', 'border-b', 'hover:bg-gray-50');
+
+                const profitClass = signal.netProfit >= 0 ? 'win-text' : 'loss-text';
+                const profitText = signal.netProfit.toFixed(2);
+                
+                const isLossTotal = signal.execution.includes('Loss Total');
+                const isError = signal.execution.includes('ERRO');
+                const executionClass = isError ? 'text-red-700 font-bold' : (signal.execution.includes('✅') ? 'win-text' : (isLossTotal ? 'loss-text' : 'doji-text'));
+                
+                const isRemovable = !isError;
+
+                tr.innerHTML = `
+                    <td class="px-2 py-2 font-medium text-gray-900">${signal.id}</td>
+                    <td class="px-2 py-2 text-gray-700">${signal.time} / ${signal.pair}</td>
+                    <td class="px-2 py-2 ${executionClass} text-xs md:text-sm font-semibold">${signal.execution}</td>
+                    <td class="px-2 py-2 text-gray-700">${formatCurrency(signal.totalInvested)}</td>
+                    <td class="px-2 py-2 text-gray-700">${formatCurrency(signal.grossReturn)}</td>
+                    <td class="px-2 py-2 ${profitClass}">${profitText > 0 ? '+' : ''}${formatCurrency(signal.netProfit)}</td>
+                    <td class="px-2 py-2 font-semibold text-gray-800">${formatCurrency(signal.currentBank)}</td>
+                    <td class="px-2 py-2">
+                        ${isRemovable 
+                            ? `<button onclick="removeSignal(${signal.id})" class="text-red-500 hover:text-red-700 font-bold text-lg leading-none transition duration-150" title="Excluir Sinal">
+                                &times;
+                            </button>` 
+                            : `<span class="text-gray-400">N/A</span>`
+                        }
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+        
+        // Renderiza o histórico diário (o "calendário")
+        function renderDailyHistory() {
+            const historyList = document.getElementById('daily-history-list');
+            historyList.innerHTML = '';
+
+            if (dailyRecords.length === 0) {
+                historyList.innerHTML = '<p class="text-center text-gray-500 py-4">Nenhum registro diário salvo ainda.</p>';
+                return;
+            }
+
+            dailyRecords.forEach(record => {
+                const isPositive = record.netProfit >= 0;
+                const cardClass = isPositive ? 'border-l-4 border-green-500 bg-green-50' : 'border-l-4 border-red-500 bg-red-50';
+                const profitClass = isPositive ? 'win-text' : 'loss-text';
+                const profitSign = isPositive ? '+' : '';
+                
+                // --- CORREÇÃO DE DATA ---
+                const dateParts = record.date ? record.date.split('-') : null;
+                let dateDisplay = 'Data Desconhecida';
+                if (dateParts && dateParts.length === 3) {
+                    const localDate = new Date(parseInt(dateParts[0]), parseInt(dateParts[1]) - 1, parseInt(dateParts[2])); 
+                    dateDisplay = localDate.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+                }
+                // --- FIM CORREÇÃO DE DATA ---
+
+                const recordId = record.id; 
+
+                const li = document.createElement('li');
+                // Garante que o item de lista é alinhado à esquerda por padrão (text-left)
+                li.className = `p-4 card mb-3 transition duration-300 ${cardClass} text-left`; 
+
+                li.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <span class="text-lg font-bold text-gray-800">${dateDisplay}</span>
+                            <p class="text-sm text-gray-600 mt-1">Banca Inicial do Dia: ${formatCurrency(record.initialBank || 0)}</p>
+                            <p class="text-xs text-gray-500 mt-1">Sinais Processados: ${JSON.parse(record.signalsJson || '[]').length}</p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-xl font-extrabold ${profitClass}">
+                                ${profitSign}${formatCurrency(record.netProfit)}
+                            </p>
+                            <p class="text-sm font-semibold text-gray-700 mt-1">
+                                (${profitSign}${record.profitPercentage.toFixed(2)}%)
+                            </p>
+                            <p class="text-xs text-gray-500 mt-2">Banca Final: ${formatCurrency(record.bankTotal)}</p>
+                        </div>
+                    </div>
+                    <div class="flex justify-end space-x-2 mt-3 pt-3 border-t border-gray-200">
+                        <button onclick="loadRecordToSession('${recordId}')" class="px-3 py-1 text-xs font-semibold text-blue-700 bg-blue-100 rounded-full hover:bg-blue-200 transition duration-150" title="Carregar Sinais para Edição/Reprocessamento">
+                            Editar Sinais
+                        </button>
+                        <button onclick="removeDailyRecord('${recordId}')" class="px-3 py-1 text-xs font-semibold text-red-700 bg-red-100 rounded-full hover:bg-red-200 transition duration-150" title="Excluir Registro Diário">
+                            Excluir Dia
+                        </button>
+                    </div>
+                `;
+                historyList.appendChild(li);
+            });
+        }
+
+
+        // --- Inicialização da Aplicação ---
+        window.onload = async function () {
+            // 1. Tenta inicializar o Firebase. Se falhar, isLocalStorageMode será true.
+            await initializeFirebase();
+            
+            // 2. Carrega as configurações salvas (se existirem) para preencher os inputs
+            loadSettings();
+            
+            // 3. Carrega os registros de persistência ativos (Firestore ou LocalStorage)
+            loadDailyRecords();
+            
+            // 4. Configura o estado inicial do banco local (usando os valores carregados ou padrões)
+            configureAndReset(); 
+            
+            // 5. Define a data padrão para o registro
+            document.getElementById('record-date-input').value = getTodayDateString();
+        };
+        
+        // Exportando funções para que o HTML inline possa chamá-las
+        window.configureAndReset = configureAndReset;
+        window.processSignalList = processSignalList;
+        window.removeSignal = removeSignal;
+        window.saveDailyRecord = saveDailyRecord;
+        window.removeDailyRecord = removeDailyRecord; 
+        window.loadRecordToSession = loadRecordToSession; 
+        window.generateCycleInputs = generateCycleInputs; // Exportando a função de geração dinâmica
+
+    </script>
+</body>
+</html>
